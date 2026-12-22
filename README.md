@@ -92,3 +92,23 @@ step needs one more template/screenshot to automate.
   `webdriver.Edge()` and `ChromeOptions` to `EdgeOptions`.
 - **Installs blocked on company laptop:** ask IT to allow PyPI, or
   use a proxy: `py -m pip install selenium --proxy http://your-proxy:port`
+
+## After Kinaxis opens (Pic/1.png -> 2.png -> 3.png)
+
+The bot now continues inside Kinaxis Maestro:
+
+1. Clicks the vertical **Explorer** tab on the left edge.
+2. Types **364_buying** in the Explorer search and clicks the
+   **364_Buying** result.
+3. In the **Data Settings** popup it verifies each field against
+   Pic/3.png (Worksheet: PO Reschedule Messages, Scenario: Running
+   Plan, Filter: 363_HP IMO Toners Items, Site: 364, Part/Model/Pool:
+   = All =, RschOUT 01st Wndw: 50, 02nd Wndw: 5,000.01). Any field
+   that has changed is retyped back, then it clicks **OK**.
+4. Saves `data-settings-before-ok.png` and `after-ok.png` so the
+   next step (export) can be built from what the workbook shows.
+
+Templates are cropped automatically from the `Pic/` screenshots at
+runtime, so keep that folder next to `kinaxis_bot.py`. Keep Kinaxis
+maximised at the same resolution/zoom as the screenshots. To abort
+mid-run, slam the mouse into a screen corner (PyAutoGUI failsafe).
