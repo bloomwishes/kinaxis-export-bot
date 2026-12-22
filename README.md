@@ -1,42 +1,42 @@
-# Kinaxis Export Bot (Selenium)
+# Kinaxis Export Bot (Selenium + desktop app)
 
-Opens Kinaxis in Chrome, types a keyword into the search box,
-clicks Export/Download, and saves the report with today's date.
+Your Kinaxis link opens a page that **downloads a launcher file**;
+opening that file starts the Kinaxis app. So the bot has two stages:
+
+1. **Selenium** — opens the link, downloads the launcher file
+   (clicking Launch/Open/Download if the page needs a click),
+   then opens the file so Kinaxis starts.
+2. **PyAutoGUI** — inside the Kinaxis app window, finds the search
+   box on screen, types the keyword, clicks Export.
 
 ## Setup (Windows)
 
 1. Check Python: `py --version`
    (`python --version` may not work if Python isn't on PATH — `py` is fine.)
-2. Install Selenium:
+2. Install packages:
    ```
-   py -m pip install selenium
+   py -m pip install selenium pyautogui pillow
    ```
    Modern Selenium downloads the matching Chrome driver automatically.
-3. Check the version:
-   ```
-   py -c "import selenium; print(selenium.__version__)"
-   ```
-4. Smoke test (Chrome should open and search Google by itself):
+3. Smoke test (Chrome should open and search Google by itself):
    ```
    py test_selenium.py
    ```
-   Run this from Command Prompt (`C:\...>` prompt), not inside Python (`>>>`).
+   Run from Command Prompt (`C:\...>`), not inside Python (`>>>`).
    If you see `>>>`, type `exit()` first.
 
 ## Configure
 
 Edit the CONFIG block at the top of `kinaxis_bot.py`:
 
-- `KINAXIS_URL` — the address your Kinaxis shortcut opens
-  (open the shortcut, copy the URL from the browser bar)
-- `KEYWORD` — the default keyword to search
-- `SEARCH_XPATHS` / `EXPORT_XPATHS` — only if the defaults don't match
-  your Kinaxis screen
+- `KINAXIS_LINK` — the link/shortcut address you have
+- `KEYWORD` — the keyword to search
+- `APP_START_WAIT_SECONDS` — how long Kinaxis takes to open
 
 ## Run
 
-First time only — log in yourself (SSO/OTP stays yours, the bot
-never types your password; the session is saved in `kinaxis-profile/`):
+First time only — log in yourself (SSO/OTP stays yours; the session
+is saved in `kinaxis-profile/`):
 
 ```
 py kinaxis_bot.py --login
@@ -49,15 +49,31 @@ py kinaxis_bot.py
 py kinaxis_bot.py "PART-12345"
 ```
 
-The report is saved to `downloads/` renamed with the keyword and date.
-If a step fails, the bot saves `failure.png` showing what the screen
-looked like — use it to fix the selectors.
+## Stage 2 templates (one-time)
 
-## Notes
+The first normal run opens Kinaxis and saves `kinaxis-screen.png`.
+From that screenshot, crop two small images and save them as:
 
-- If Kinaxis opens in Edge, change `webdriver.Chrome()` to
-  `webdriver.Edge()` (and `ChromeOptions` to `EdgeOptions`).
-- Company laptop blocking installs? Ask IT to allow PyPI, or use a
-  proxy: `py -m pip install selenium --proxy http://your-proxy:port`
-- Chrome opens then closes with a driver error? Update Chrome, delete
-  `C:\Users\<you>\.cache\selenium`, and run again.
+```
+templates/search_box.png     <- tight crop of the search bar/tab
+templates/export_button.png  <- tight crop of the Export button
+```
+
+Crop tightly around just the element, at the same screen resolution
+and zoom you normally use. After that, runs will search and export
+automatically. If Kinaxis shows a save dialog after Export, that
+step needs one more template/screenshot to automate.
+
+## Troubleshooting
+
+- **No file downloads:** the bot saves `failure.png`. Check whether
+  the page wanted a login or a differently-named button, and add
+  that word to `LAUNCH_WORDS` in the CONFIG.
+- **Windows asks "How do you want to open this file?"** — the
+  launcher type (`.jnlp`, `.ica`, `.rdp`...) isn't associated yet.
+  Open it once manually, tick "Always use this app", and the bot
+  will work after that.
+- **Kinaxis opens in Edge:** change `webdriver.Chrome()` to
+  `webdriver.Edge()` and `ChromeOptions` to `EdgeOptions`.
+- **Installs blocked on company laptop:** ask IT to allow PyPI, or
+  use a proxy: `py -m pip install selenium --proxy http://your-proxy:port`

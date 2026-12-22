@@ -1,27 +1,36 @@
 """
-Kinaxis report-export bot (Selenium version)
---------------------------------------------
-Opens Kinaxis in Chrome, types a keyword into the search box,
-clicks Export/Download, and saves the report with today's date.
+Kinaxis report-export bot (Selenium + desktop app version)
+----------------------------------------------------------
+Your Kinaxis link does NOT open Kinaxis in the browser. It opens a page
+that downloads a launcher file, and opening that file starts Kinaxis
+(usually a .jnlp / .ica / .rdp style launcher). So the bot works in
+two stages:
 
-SETUP (one time, on the laptop where Kinaxis runs):
-    py -m pip install selenium
+  Stage 1 (Selenium): open the link, download the launcher file,
+                      then open that file so Kinaxis starts.
+  Stage 2 (PyAutoGUI): once the Kinaxis app window is up, find the
+                      search box on screen, type the keyword, click
+                      Export. This stage needs two small template
+                      images you crop from your screen (see README).
+
+SETUP (one time):
+    py -m pip install selenium pyautogui pillow
 
 FIRST RUN (log in yourself; SSO/OTP stays yours):
     py kinaxis_bot.py --login
-    -> Chrome opens with a dedicated bot profile. Log in to Kinaxis,
-       then press Enter in the terminal. Later runs reuse this login.
+    -> Browser opens. Log in, then press Enter in the terminal.
+       The session is saved in ./kinaxis-profile for later runs.
 
 NORMAL RUN:
     py kinaxis_bot.py                 # uses KEYWORD below
     py kinaxis_bot.py "PART-12345"    # or pass a keyword
 
 BEFORE FIRST REAL RUN, edit the CONFIG block below:
-  - KINAXIS_URL: the address your shortcut opens (copy from browser bar)
-  - SEARCH_XPATH / EXPORT_XPATH: match what your Kinaxis screen shows
-  If a step fails, the bot saves failure.png next to this file.
+  - KINAXIS_LINK: the link/shortcut address you have
+  - KEYWORD: the keyword to search
 """
 
+import os
 import sys
 import time
 import datetime
@@ -29,28 +38,22 @@ from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 # ---------------- CONFIG: edit these ----------------
-KINAXIS_URL = "https://REPLACE-WITH-YOUR-KINAXIS-URL"
+KINAXIS_LINK = "https://REPLACE-WITH-YOUR-KINAXIS-LINK"
 KEYWORD = "REPLACE-WITH-KEYWORD"
+
 DOWNLOAD_DIR = Path(__file__).parent / "downloads"
 PROFILE_DIR = Path(__file__).parent / "kinaxis-profile"
-# Search box: tries these in order until one matches
-SEARCH_XPATHS = [
-    "//input[contains(translate(@placeholder,'SEARCH','search'),'search')]",
-    "//input[@type='search']",
-    "//input[contains(@aria-label,'Search')]",
-]
-# Export/Download button: tries these in order
-EXPORT_XPATHS = [
-    "//button[contains(.,'Export')]",
-    "//button[contains(.,'Download')]",
-    "//a[contains(.,'Export')]",
-    "//*[contains(@title,'Export')]",
-]
+TEMPLATE_DIR = Path(__file__).parent / "templates"
+
+# How long to wait for the Kinaxis app window after opening the file
+APP_START_WAIT_SECONDS = 60
+# If the download does not start by itself, the bot clicks the first
+# link/button containing one of these words:
+LAUNCH_WORDS = ["Launch", "Open", "Download", "Kinaxis", "Start"]
 # ----------------------------------------------------
 
 
@@ -63,74 +66,141 @@ def make_driver():
         "download.default_directory": str(DOWNLOAD_DIR),
         "download.prompt_for_download": False,
         "download.directory_upgrade": True,
+        # Allow the launcher file types to download without asking
+        "profile.default_content_setting_values.automatic_downloads": 1,
     })
     return webdriver.Chrome(options=options)
 
 
-def find_first(driver, xpaths, timeout=30):
-    wait = WebDriverWait(driver, timeout)
-    last_error = None
-    for xpath in xpaths:
-        try:
-            return wait.until(EC.element_to_be_clickable((By.XPATH, xpath)))
-        except Exception as e:  # try next selector
-            last_error = e
-    raise last_error
+def finished_downloads():
+    return {p for p in DOWNLOAD_DIR.iterdir()
+            if p.suffix.lower() not in (".crdownload", ".tmp", ".part")}
 
 
-def wait_for_download(before, timeout=120):
+def wait_for_new_file(before, timeout):
     """Wait until a new finished file appears in DOWNLOAD_DIR."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        now = {p for p in DOWNLOAD_DIR.iterdir()
-               if p.suffix not in (".crdownload", ".tmp")}
-        new = now - before
+        new = finished_downloads() - before
         if new:
             return max(new, key=lambda p: p.stat().st_mtime)
         time.sleep(1)
-    raise TimeoutError("Export clicked but no download appeared. "
-                       "Check if Kinaxis shows a format/options dialog first.")
+    return None
+
+
+def click_launch_button(driver):
+    """If the page needs a click to start the download, click it."""
+    for word in LAUNCH_WORDS:
+        for xpath in (f"//a[contains(.,'{word}')]",
+                      f"//button[contains(.,'{word}')]"):
+            try:
+                el = WebDriverWait(driver, 3).until(
+                    EC.element_to_be_clickable((By.XPATH, xpath)))
+                print(f"Clicking '{word}' to start the download...")
+                el.click()
+                return True
+            except Exception:
+                continue
+    return False
+
+
+def stage1_open_kinaxis(driver):
+    """Open the link, download the launcher file, open it."""
+    before = finished_downloads()
+    print(f"Opening link: {KINAXIS_LINK}")
+    driver.get(KINAXIS_LINK)
+
+    # The file may download automatically...
+    launcher = wait_for_new_file(before, timeout=15)
+    if launcher is None:
+        # ...or the page may need a click first
+        click_launch_button(driver)
+        launcher = wait_for_new_file(before, timeout=60)
+
+    if launcher is None:
+        driver.save_screenshot(str(Path(__file__).parent / "failure.png"))
+        raise TimeoutError(
+            "No file downloaded from the link. Saved failure.png - "
+            "check if the page shows a login or a button we missed.")
+
+    print(f"Downloaded launcher file: {launcher.name}")
+    print("Opening it to start Kinaxis...")
+    os.startfile(launcher)  # Windows: opens with its default app
+
+    print(f"Waiting {APP_START_WAIT_SECONDS}s for Kinaxis to open...")
+    time.sleep(APP_START_WAIT_SECONDS)
+    print("Kinaxis should be open now.")
+
+
+def stage2_search_and_export(keyword):
+    """Inside the Kinaxis app: find search box, type keyword, export.
+
+    Needs template images in ./templates/ :
+      search_box.png    - a tight crop of the search bar/tab
+      export_button.png - a tight crop of the Export button
+    Until those exist, this stage just takes a screenshot so the
+    templates can be cropped from it.
+    """
+    try:
+        import pyautogui
+    except ImportError:
+        print("PyAutoGUI not installed. Run: py -m pip install pyautogui pillow")
+        return
+
+    search_template = TEMPLATE_DIR / "search_box.png"
+    export_template = TEMPLATE_DIR / "export_button.png"
+
+    if not search_template.exists():
+        shot = Path(__file__).parent / "kinaxis-screen.png"
+        pyautogui.screenshot(str(shot))
+        print(f"No templates yet. Saved {shot.name} - crop the search box "
+              f"and Export button from it into templates/ (see README).")
+        return
+
+    # Find and click the search box on screen
+    pos = pyautogui.locateCenterOnScreen(str(search_template), confidence=0.8)
+    if pos is None:
+        pyautogui.screenshot(str(Path(__file__).parent / "failure.png"))
+        raise RuntimeError("Search box not found on screen. "
+                           "Saved failure.png to check what Kinaxis shows.")
+    pyautogui.click(pos)
+    time.sleep(0.5)
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.typewrite(keyword, interval=0.05)
+    pyautogui.press("enter")
+    print(f"Searched for: {keyword}")
+    time.sleep(10)  # wait for results; adjust to your Kinaxis speed
+
+    if export_template.exists():
+        pos = pyautogui.locateCenterOnScreen(str(export_template), confidence=0.8)
+        if pos is None:
+            pyautogui.screenshot(str(Path(__file__).parent / "failure.png"))
+            raise RuntimeError("Export button not found. Saved failure.png.")
+        pyautogui.click(pos)
+        print("Export clicked. If a save dialog appears, it still needs "
+              "handling - send a screenshot of it.")
+    else:
+        print("Search done. Add templates/export_button.png to automate export.")
 
 
 def main():
-    keyword = sys.argv[1] if len(sys.argv) > 1 else KEYWORD
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    keyword = args[0] if args else KEYWORD
     driver = make_driver()
     try:
-        driver.get(KINAXIS_URL)
-
         if "--login" in sys.argv:
-            input("Log in to Kinaxis in the browser, then press Enter here...")
+            driver.get(KINAXIS_LINK)
+            input("Log in in the browser, then press Enter here...")
             print("Login saved in profile. Run again without --login.")
             return
 
-        # 1. Find the search box and type the keyword
-        search = find_first(driver, SEARCH_XPATHS)
-        search.click()
-        search.clear()
-        search.send_keys(keyword)
-        time.sleep(1)
-        search.send_keys(Keys.ENTER)
-        print(f"Searched for: {keyword}")
-
-        # 2. Wait for results, then click Export/Download
-        time.sleep(5)  # TODO: replace with a wait for your results grid
-        before = set(DOWNLOAD_DIR.iterdir())
-        export_btn = find_first(driver, EXPORT_XPATHS)
-        export_btn.click()
-        print("Export clicked, waiting for download...")
-
-        # 3. Rename the downloaded report with today's date
-        report = wait_for_download(before)
-        stamp = datetime.date.today().isoformat()
-        renamed = DOWNLOAD_DIR / f"kinaxis-report-{keyword}-{stamp}{report.suffix}"
-        report.rename(renamed)
-        print(f"Saved: {renamed}")
-    except Exception:
-        driver.save_screenshot(str(Path(__file__).parent / "failure.png"))
-        print("Step failed. Saved failure.png - check what the screen shows.")
-        raise
+        stage1_open_kinaxis(driver)
     finally:
         driver.quit()
+
+    # Browser stage done; now work inside the Kinaxis app window
+    stage2_search_and_export(keyword)
+    print(f"Done at {datetime.datetime.now():%H:%M:%S}")
 
 
 if __name__ == "__main__":
