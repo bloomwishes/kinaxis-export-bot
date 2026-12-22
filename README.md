@@ -69,6 +69,21 @@ step needs one more template/screenshot to automate.
 - **No file downloads:** the bot saves `failure.png`. Check whether
   the page wanted a login or a differently-named button, and add
   that word to `LAUNCH_WORDS` in the CONFIG.
+- **"Chrome is controlled by automated software" + download blocked:**
+  the banner itself is harmless. The block is usually Chrome
+  treating the launcher file as dangerous/insecure. The bot now
+  disables Safe Browsing in its own profile and hides the automation
+  flag. If it still blocks:
+  1. Delete the `kinaxis-profile` folder and run `--login` again
+     (old profile settings can keep the block).
+  2. Check the exact message: "Insecure download blocked" ->
+     in that Chrome window open `chrome://settings/content/insecureContent`
+     and add your Kinaxis site under "Allowed".
+     "This file may be dangerous" -> click **Keep** once in the
+     downloads bar; Chrome usually remembers for that site.
+  3. If your company manages Chrome by policy, downloads of
+     `.jnlp`/`.ica` may be blocked for automation only - try Edge
+     (`webdriver.Edge()`), which often has different policy.
 - **Windows asks "How do you want to open this file?"** — the
   launcher type (`.jnlp`, `.ica`, `.rdp`...) isn't associated yet.
   Open it once manually, tick "Always use this app", and the bot

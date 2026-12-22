@@ -62,12 +62,25 @@ def make_driver():
     options = webdriver.ChromeOptions()
     options.add_argument(f"--user-data-dir={PROFILE_DIR}")
     options.add_argument("--start-maximized")
+    # Make Chrome look less like a bot: removes the
+    # "Chrome is controlled by automated software" banner and the
+    # automation flag some sites check before allowing downloads
+    options.add_argument("--disable-blink-features=AutomationControlled")
+    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    options.add_experimental_option("useAutomationExtension", False)
     options.add_experimental_option("prefs", {
         "download.default_directory": str(DOWNLOAD_DIR),
         "download.prompt_for_download": False,
         "download.directory_upgrade": True,
         # Allow the launcher file types to download without asking
         "profile.default_content_setting_values.automatic_downloads": 1,
+        # Launcher files (.jnlp/.ica/.rdp) are often blocked as
+        # "dangerous" or insecure downloads - allow them in this
+        # dedicated bot profile only
+        "safebrowsing.enabled": False,
+        "safebrowsing_for_trusted_sources_enabled": False,
+        "profile.default_content_setting_values.insecure_content": 1,
+        "profile.content_settings.exceptions.automatic_downloads.*.setting": 1,
     })
     return webdriver.Chrome(options=options)
 
