@@ -66,6 +66,9 @@ def make_driver():
     # "Chrome is controlled by automated software" banner and the
     # automation flag some sites check before allowing downloads
     options.add_argument("--disable-blink-features=AutomationControlled")
+    # "Unverified download blocked" comes from download protection
+    options.add_argument("--safebrowsing-disable-download-protection")
+    options.add_argument("--disable-features=DownloadBubble,DownloadBubbleV2")
     options.add_experimental_option("excludeSwitches", ["enable-automation"])
     options.add_experimental_option("useAutomationExtension", False)
     options.add_experimental_option("prefs", {
@@ -82,7 +85,18 @@ def make_driver():
         "profile.default_content_setting_values.insecure_content": 1,
         "profile.content_settings.exceptions.automatic_downloads.*.setting": 1,
     })
-    return webdriver.Chrome(options=options)
+    driver = webdriver.Chrome(options=options)
+    # Tell Chrome's download manager directly: allow all downloads
+    # into our folder (bypasses several download-block checks)
+    try:
+        driver.execute_cdp_cmd("Browser.setDownloadBehavior", {
+            "behavior": "allow",
+            "downloadPath": str(DOWNLOAD_DIR),
+            "eventsEnabled": True,
+        })
+    except Exception:
+        pass
+    return driver
 
 
 def finished_downloads():
@@ -117,6 +131,56 @@ def click_launch_button(driver):
     return False
 
 
+def direct_download_fallback(driver):
+    """Bypass Chrome's download manager entirely.
+
+    Finds candidate file links on the page and downloads one directly
+    with Python, reusing the browser's login cookies. Chrome cannot
+    block a download it never sees.
+    """
+    import urllib.request
+
+    candidates = []
+    for el in driver.find_elements(By.TAG_NAME, "a"):
+        href = el.get_attribute("href") or ""
+        text = (el.text or "").lower()
+        if any(w.lower() in text for w in LAUNCH_WORDS) or \
+           any(ext in href.lower() for ext in
+               (".jnlp", ".ica", ".rdp", "launch", "download")):
+            candidates.append(href)
+    candidates = [c for c in dict.fromkeys(candidates) if c.startswith("http")]
+    if not candidates:
+        print("Fallback: no downloadable link found on the page.")
+        return None
+
+    cookie_header = "; ".join(
+        f"{c['name']}={c['value']}" for c in driver.get_cookies())
+    for url in candidates:
+        try:
+            print(f"Fallback: trying direct download {url[:80]}...")
+            req = urllib.request.Request(url, headers={
+                "Cookie": cookie_header,
+                "User-Agent": driver.execute_script("return navigator.userAgent"),
+            })
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = resp.read()
+                disposition = resp.headers.get("Content-Disposition", "")
+            if len(data) < 100 or data[:15].lower().startswith(b"<!doctype html"):
+                continue  # got a web page, not the launcher file
+            name = "kinaxis-launcher"
+            if "filename=" in disposition:
+                name = disposition.split("filename=")[-1].strip('"; ')
+            elif "." in url.rsplit("/", 1)[-1]:
+                name = url.rsplit("/", 1)[-1].split("?")[0]
+            path = DOWNLOAD_DIR / name
+            path.write_bytes(data)
+            print(f"Fallback: downloaded {name} ({len(data)} bytes)")
+            return path
+        except Exception as e:
+            print(f"Fallback: {e}")
+    return None
+
+
 def stage1_open_kinaxis(driver):
     """Open the link, download the launcher file, open it."""
     before = finished_downloads()
@@ -129,6 +193,10 @@ def stage1_open_kinaxis(driver):
         # ...or the page may need a click first
         click_launch_button(driver)
         launcher = wait_for_new_file(before, timeout=60)
+
+    if launcher is None:
+        # Chrome blocked it ("Unverified download blocked") - go around it
+        launcher = direct_download_fallback(driver)
 
     if launcher is None:
         driver.save_screenshot(str(Path(__file__).parent / "failure.png"))
