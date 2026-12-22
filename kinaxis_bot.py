@@ -108,12 +108,23 @@ def finished_downloads():
 
 
 def wait_for_new_file(before, timeout):
-    """Wait until a new finished file appears in DOWNLOAD_DIR."""
+    """Wait for the launcher download to finish.
+
+    `before` maps path -> mtime. A file counts when it is new OR when
+    an existing file was overwritten (mtime changed) - the link
+    downloads the same filename every run, so name-only detection
+    misses repeat downloads and the bot never opens the file.
+    """
     deadline = time.time() + timeout
     while time.time() < deadline:
-        new = finished_downloads() - before
-        if new:
-            return max(new, key=lambda p: p.stat().st_mtime)
+        for path in finished_downloads():
+            mtime = path.stat().st_mtime
+            if path not in before or mtime > before[path] + 0.5:
+                # Make sure the file size has settled (download done)
+                size = path.stat().st_size
+                time.sleep(1)
+                if path.exists() and path.stat().st_size == size and size > 0:
+                    return path
         time.sleep(1)
     return None
 
@@ -186,8 +197,9 @@ def direct_download_fallback(driver):
 
 def stage1_open_kinaxis(driver):
     """Open the link, download the launcher file, open it."""
-    before = finished_downloads()
-    print(f"Opening link: {KINAXIS_LINK}")
+    DOWNLOAD_DIR.mkdir(exist_ok=True)
+    before = {p: p.stat().st_mtime for p in finished_downloads()}
+    print(f"Opening link: {KINAXIS_LINK}", flush=True)
     driver.get(KINAXIS_LINK)
 
     # The file may download automatically...
@@ -207,9 +219,10 @@ def stage1_open_kinaxis(driver):
             "No file downloaded from the link. Saved failure.png - "
             "check if the page shows a login or a button we missed.")
 
-    print(f"Downloaded launcher file: {launcher.name}")
-    print("Opening it to start Kinaxis...")
-    os.startfile(launcher)  # Windows: opens with its default app
+    print(f"Downloaded launcher file: {launcher.name}", flush=True)
+    print("Opening it to start Kinaxis...", flush=True)
+    os.startfile(str(launcher))  # Windows: opens with its default app
+    print("Launcher opened.", flush=True)
 
     print(f"Waiting {APP_START_WAIT_SECONDS}s for Kinaxis to open...")
     time.sleep(APP_START_WAIT_SECONDS)
